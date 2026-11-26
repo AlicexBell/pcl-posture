@@ -1,0 +1,874 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trunk Inclination</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Colour and type tokens. Dark mode is applied automatically. */
+  :root {
+    --bg: #F3F4EF;
+    --ink: #17262B;
+    --muted: #5E6E72;
+    --rule: #D3DAD5;
+    --safe: #DCEBE3;
+    --good: #1E7A5B;
+    --alert: #C2402A;
+    --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+    --text: "Barlow", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101A1D; --ink: #E9EFEB; --muted: #8FA0A3; --rule: #2B3B3F;
+      --safe: #173029; --good: #5CC39A; --alert: #FF7D5E;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 400 1rem/1.5 var(--text);
+  }
+  main {
+    max-width: 46rem; margin: 0 auto;
+    padding: clamp(1.25rem, 4vw, 3rem) clamp(1rem, 4vw, 2rem) 3rem;
+  }
+
+  /* Top bar: connection on the left, tool buttons on the right */
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 1rem; margin-bottom: 1.5rem;
+  }
+  .node {
+    display: flex; align-items: center; gap: .5rem;
+    margin: 0; color: var(--muted); font-size: .95rem;
+  }
+  .dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--good); }
+  .dot.off { background: var(--alert); }
+
+  .tools { display: flex; gap: .4rem; }
+  .tool {
+    width: 36px; height: 36px; padding: 0;
+    display: grid; place-items: center;
+    background: none; border: 1px solid var(--rule); border-radius: 50%;
+    color: var(--muted); cursor: pointer; text-decoration: none;
+  }
+  .tool:hover:not(:disabled) { color: var(--ink); }
+  .tool[aria-pressed="true"] { color: var(--good); border-color: var(--good); }
+  .tool:disabled { opacity: .35; cursor: not-allowed; }
+  .tool svg {
+    width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round;
+  }
+  .tool .icon-on { display: none; }
+  .tool[aria-pressed="true"] .icon-on { display: block; }
+  .tool[aria-pressed="true"] .icon-off { display: none; }
+  .tool:focus-visible { outline: 2px solid var(--good); outline-offset: 3px; }
+  .tool[aria-busy="true"] svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Status sentence with a coloured left rule */
+  .status {
+    margin: 0 0 .25rem; font-size: 1.25rem; font-weight: 500;
+    padding-left: .9rem; border-left: 4px solid var(--good);
+  }
+  .status.alert { border-color: var(--alert); color: var(--alert); }
+  .status.stale { border-color: var(--muted); color: var(--muted); }
+
+  /* Large angle readout */
+  .angle {
+    margin: 0; font: 600 clamp(6rem, 24vw, 10.5rem)/.9 var(--display);
+    font-variant-numeric: tabular-nums; letter-spacing: -.02em;
+    transition: opacity .3s;
+  }
+  .angle.stale { opacity: .3; }
+
+  /* Figure: lean view (default) and level view, chosen with a segmented control */
+  .figure { margin-bottom: 1.5rem; }
+  .figure-head { display: flex; justify-content: flex-end; margin-bottom: .5rem; }
+  .segmented {
+    display: inline-flex; padding: 2px; gap: 2px;
+    border: 1px solid var(--rule); border-radius: 999px;
+  }
+  .segmented button {
+    background: none; border: 0; cursor: pointer; text-decoration: none;
+    font: 500 .85rem var(--text); color: var(--muted);
+    padding: .25rem .8rem; border-radius: 999px;
+  }
+  .segmented button[aria-pressed="true"] { background: var(--safe); color: var(--ink); }
+  .segmented button:focus-visible { outline: 2px solid var(--good); outline-offset: 2px; }
+
+  .gauge, .lean { width: 100%; display: block; }
+  .lean { height: clamp(260px, 46vh, 360px); margin: .5rem 0 1.5rem; }
+  .gauge { height: 84px; margin: .5rem 0 2.5rem; }
+
+  h2 { font: 500 1rem var(--text); color: var(--muted); margin: 0 0 .5rem; }
+  .kpi-title { margin-top: 2.5rem; }
+  .trend canvas { width: 100%; height: 160px; display: block; }
+
+  /* KPI rows: the number of columns adapts to the number of items */
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 1rem;
+    margin: 1.5rem 0 2rem;
+  }
+  .stats dt { color: var(--muted); font-size: .875rem; }
+  .stats dd {
+    margin: .15rem 0 0; font: 600 1.75rem/1 var(--display);
+    font-variant-numeric: tabular-nums;
+  }
+  #thr {
+    white-space: nowrap;
+    font-size: 1.55rem;
+    letter-spacing: -.02em;
+  }
+
+  /* Last closed session */
+  .summary { margin-top: 2.5rem; }
+  .summary-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 1rem; flex-wrap: wrap;
+  }
+  .summary-head p { margin: 0; color: var(--muted); font-size: .95rem; }
+
+  /* Footer actions */
+  .actions { margin-top: 2rem; }
+  .download {
+    font: 500 1rem var(--text); color: var(--ink);
+    text-decoration: underline; text-underline-offset: .3em; text-decoration-thickness: 1px;
+  }
+  .download:focus-visible { outline: 2px solid var(--good); outline-offset: 4px; }
+
+  @media (max-width: 560px) {
+    .topbar { flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+    .tool[aria-busy="true"] svg { animation: none; }
+  }
+
+  /* Personalization modal dialog */
+  .modal {
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    background: var(--bg);
+    color: var(--ink);
+    padding: 1.5rem;
+    max-width: 24rem;
+    width: 90%;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2);
+  }
+  .modal::backdrop {
+    background: rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(2px);
+  }
+  .modal-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: .25rem;
+  }
+  .modal-head h3 {
+    margin: 0; font: 600 1.25rem var(--text);
+  }
+  .modal-close {
+    background: none; border: none; font-size: 1.5rem; color: var(--muted);
+    cursor: pointer; line-height: 1; padding: 0 .25rem;
+  }
+  .modal-close:hover { color: var(--ink); }
+  .modal-sub {
+    margin: 0 0 1.25rem; font-size: .875rem; color: var(--muted);
+  }
+  .presets {
+    display: flex; flex-wrap: wrap; gap: .4rem; align-items: center;
+    margin-bottom: 1.25rem;
+  }
+  .preset-label {
+    font-size: .8rem; color: var(--muted); width: 100%; margin-bottom: .1rem;
+  }
+  .preset-btn {
+    background: none; border: 1px solid var(--rule); border-radius: 999px;
+    padding: .25rem .75rem; font: 500 .8rem var(--text); color: var(--muted);
+    cursor: pointer;
+  }
+  .preset-btn:hover { color: var(--ink); border-color: var(--muted); }
+  .preset-btn[aria-pressed="true"] {
+    background: var(--safe); color: var(--good); border-color: var(--good); font-weight: 600;
+  }
+  .tune-field {
+    margin-bottom: 1rem;
+  }
+  .tune-label {
+    display: flex; justify-content: space-between; font-size: .9rem;
+    margin-bottom: .3rem; font-weight: 500;
+  }
+  .tune-val {
+    font-family: var(--display); font-weight: 600; font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .tune-field input[type="range"] {
+    width: 100%; accent-color: var(--good); cursor: pointer;
+  }
+  .tune-error {
+    color: var(--alert); font-size: .85rem; margin-top: .5rem;
+  }
+  .modal-actions {
+    display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1.5rem;
+  }
+  .btn-secondary, .btn-primary {
+    border-radius: 8px; padding: .45rem 1.1rem; font: 500 .9rem var(--text);
+    cursor: pointer;
+  }
+  .btn-secondary {
+    background: none; border: 1px solid var(--rule); color: var(--muted);
+  }
+  .btn-secondary:hover { color: var(--ink); }
+  .btn-primary {
+    background: var(--good); border: 1px solid var(--good); color: #fff;
+  }
+  .btn-primary:hover { opacity: .9; }
+
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header class="topbar">
+    <p class="node"><span id="link" class="dot"></span><span id="nodeLabel">Waiting for device</span></p>
+    <div class="tools">
+      <!-- Recalibrate: disabled while the device is calibrating or offline -->
+      <button id="recal" class="tool" type="button" title="Recalibrate posture" aria-label="Recalibrate posture" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <path d="M21 3v6h-6"/>
+        </svg>
+      </button>
+      <!-- Safe zone angles personalization -->
+      <button id="tune" class="tool" type="button" aria-label="Personalize safe zone angles" title="Personalize safe zone angles">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>
+        </svg>
+      </button>
+      <!-- Sound alert toggle: shows a muted speaker when off, a speaker with waves when on -->
+      <button id="sound" class="tool" type="button" aria-pressed="false" aria-label="Sound alert" title="Sound alert off">
+        <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M11 5 6 9H2v6h4l5 4V5z"/>
+          <path d="M22 9l-6 6M16 9l6 6"/>
+        </svg>
+        <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M11 5 6 9H2v6h4l5 4V5z"/>
+          <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <dialog id="tuneModal" class="modal">
+    <form method="dialog" id="tuneForm">
+      <div class="modal-head">
+        <h3>Safe Zone Angles</h3>
+        <button type="button" class="modal-close" id="tuneClose" aria-label="Close dialog">&times;</button>
+      </div>
+      <p class="modal-sub">Set allowable trunk lean for this session.</p>
+
+      <div class="presets">
+        <span class="preset-label">Presets:</span>
+        <button type="button" class="preset-btn" data-min="-5" data-max="15">Default (−5° / +15°)</button>
+        <button type="button" class="preset-btn" data-min="-5" data-max="25">Trail Run (−5° / +25°)</button>
+        <button type="button" class="preset-btn" data-min="-3" data-max="10">Upright (−3° / +10°)</button>
+      </div>
+
+      <div class="tune-field">
+        <div class="tune-label">
+          <span>Backward lean limit:</span>
+          <span id="tuneMinVal" class="tune-val">−5°</span>
+        </div>
+        <input type="range" id="tuneMinRange" min="0" max="45" step="1" value="5">
+      </div>
+
+      <div class="tune-field">
+        <div class="tune-label">
+          <span>Forward lean limit:</span>
+          <span id="tuneMaxVal" class="tune-val">+15°</span>
+        </div>
+        <input type="range" id="tuneMaxRange" min="0" max="45" step="1" value="15">
+      </div>
+
+      <div id="tuneError" class="tune-error" hidden></div>
+
+      <div class="modal-actions">
+        <button type="button" id="tuneCancel" class="btn-secondary">Cancel</button>
+        <button type="submit" id="tuneApply" class="btn-primary">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
+  <p id="status" class="status stale" role="status" aria-live="polite">Waiting for initial data</p>
+  <p id="angle" class="angle stale" aria-live="off">0.0°</p>
+
+  <div class="figure">
+    <div class="figure-head">
+      <div class="segmented" role="group" aria-label="Figure view">
+        <button type="button" data-view="lean" aria-pressed="true">Lean</button>
+        <button type="button" data-view="gauge" aria-pressed="false">Level</button>
+      </div>
+    </div>
+    <canvas id="lean" class="lean" role="img" aria-label="Figure of the trunk tilted from the vertical"></canvas>
+    <canvas id="gauge" class="gauge" role="img" aria-label="Level showing the current inclination" hidden></canvas>
+  </div>
+
+  <section class="trend">
+    <h2>Last 30 seconds</h2>
+    <canvas id="trace" role="img" aria-label="Trend of the inclination"></canvas>
+  </section>
+
+  <dl class="stats">
+    <div><dt>Safe Zone</dt><dd id="thr" title="Allowable posture range">−5° / +15°</dd></div>
+    <div><dt>Max in the last min</dt><dd id="maxmin">0°</dd></div>
+    <div><dt>Samples/s</dt><dd id="rate">0</dd></div>
+    <div><dt>Last data</dt><dd id="age">–</dd></div>
+    <div><dt>Cadence</dt><dd id="spm">–</dd></div>
+    <div><dt>Activity</dt><dd id="act">–</dd></div>
+  </dl>
+
+  <h2 class="kpi-title">Session</h2>
+  <dl class="stats">
+    <div><dt>Duration</dt><dd id="sDur">–</dd></div>
+    <div><dt>In correct posture</dt><dd id="sOk">–</dd></div>
+    <div><dt>Mean angle</dt><dd id="sMean">–</dd></div>
+    <div><dt>Maximum angle</dt><dd id="sMax">–</dd></div>
+    <div><dt>Alerts</dt><dd id="sAlerts">–</dd></div>
+  </dl>
+
+  <section id="summary" class="summary" hidden>
+    <div class="summary-head">
+      <h2>Last session</h2>
+      <p id="sumWhen">–</p>
+    </div>
+    <dl class="stats">
+      <div><dt>Duration</dt><dd id="lDur">–</dd></div>
+      <div><dt>In correct posture</dt><dd id="lOk">–</dd></div>
+      <div><dt>Mean angle</dt><dd id="lMean">–</dd></div>
+      <div><dt>Maximum angle</dt><dd id="lMax">–</dd></div>
+      <div><dt>Alerts</dt><dd id="lAlerts">–</dd></div>
+      <div><dt>Average cadence</dt><dd id="lSpm">–</dd></div>
+    </dl>
+  </section>
+
+  <div class="actions">
+    <a class="download" href="/download">Download session CSV</a>
+  </div>
+</main>
+
+<script>
+  // Drawing constants
+  const RANGE = 45;             // level view scale: ±45°
+  const WINDOW_S = 30;          // trend window in seconds
+  const BEEP_EVERY_MS = 2500;   // minimum time between two beeps
+
+  const $ = (id) => document.getElementById(id);
+  const leanCv = $("lean"), gaugeCv = $("gauge"), traceCv = $("trace");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Shared UI state
+  let target = 0;               // angle received from the server
+  let shown = 0;                // angle currently drawn (eased towards target)
+  let thrMin = -5, thrMax = 15;
+  let thr = 15, alertOn = false, stale = true;
+  let history = [];
+  let audioCtx = null, soundOn = false, lastBeep = 0;
+  let view = "lean";            // "lean" or "gauge", remembered in localStorage
+  let recalPending = false;     // true from the click until calibration is done
+  let sawCalibrating = false;
+  let recalTimer = null;
+
+  const clamp = (v) => Math.max(-RANGE, Math.min(RANGE, v));
+  const clamp90 = (v) => Math.max(-90, Math.min(90, v));
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+  // Returns a 2D context sized to the element, resizing the backing store only when needed.
+  function ctxFor(cv) {
+    const dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: r.width, h: r.height };
+  }
+
+  // Lean view: a pivot at the bottom, a fixed reference line, and a rotating trunk line.
+  function drawLean() {
+    const { ctx, w, h } = ctxFor(leanCv);
+    ctx.clearRect(0, 0, w, h);
+
+    const cx = w / 2, cy = h - 14;
+    const L = Math.min(h - 28, w / 2 - 16);     // arm length in pixels
+    const rad = (d) => d * Math.PI / 180;
+    // 0° is the vertical; positive angles point to the right
+    const ang = (d) => -Math.PI / 2 + rad(d);
+    const pt = (d, r) => [cx + r * Math.cos(ang(d)), cy + r * Math.sin(ang(d))];
+
+    // Safe zone sector between thrMin and thrMax
+    ctx.fillStyle = css("--safe");
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, L, ang(thrMin), ang(thrMax));
+    ctx.closePath();
+    ctx.fill();
+
+    // Dashed threshold lines
+    ctx.strokeStyle = css("--alert");
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    for (const t of [thrMin, thrMax]) {
+      const [x, y] = pt(t, L);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Reference line: the baseline posture (vertical)
+    ctx.strokeStyle = css("--ink");
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, cy - L);
+    ctx.stroke();
+
+    // Current angle: arc from the vertical and the trunk line
+    const val = clamp90(shown);
+    const color = alertOn ? css("--alert") : css("--good");
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, L * 0.35, ang(0), ang(val), val < 0);
+    ctx.stroke();
+
+    const [tx, ty] = pt(val, L);
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+
+    // Pivot
+    ctx.fillStyle = css("--ink");
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Labels at the threshold and at zero
+    ctx.fillStyle = css("--muted");
+    ctx.font = "500 12px Barlow, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (thrMin <= -10 && thrMax >= 10) {
+      const [ax, ay] = pt(0, L + 12);
+      ctx.fillText("0°", ax, ay);
+    }
+    const [lx, ly] = pt(thrMin, L + 12);
+    ctx.fillText(fmtLim(thrMin), lx, ly);
+    const [rx, ry] = pt(thrMax, L + 12);
+    ctx.fillText(fmtLim(thrMax), rx, ry);
+  }
+
+  // Level view: a horizontal scale with a dot and a bar showing the current angle.
+  function drawGauge() {
+    const { ctx, w, h } = ctxFor(gaugeCv);
+    ctx.clearRect(0, 0, w, h);
+    const pad = 12, cy = (h - 16) / 2, half = 10;
+    const x = (v) => pad + ((clamp(v) + RANGE) / (2 * RANGE)) * (w - 2 * pad);
+
+    // Safe zone band
+    ctx.fillStyle = css("--safe");
+    ctx.fillRect(x(thrMin), cy - half, x(thrMax) - x(thrMin), half * 2);
+
+    // Ticks every 5°, longer every 15°
+    ctx.strokeStyle = css("--rule");
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let v = -RANGE; v <= RANGE; v += 5) {
+      const len = v % 15 === 0 ? half + 6 : half + 2;
+      ctx.moveTo(x(v), cy - len);
+      ctx.lineTo(x(v), cy + len);
+    }
+    ctx.stroke();
+
+    // Threshold markers
+    ctx.strokeStyle = css("--alert");
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x(thrMin), cy - half - 6); ctx.lineTo(x(thrMin), cy + half + 6);
+    ctx.moveTo(x(thrMax), cy - half - 6); ctx.lineTo(x(thrMax), cy + half + 6);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Bar and dot for the current value
+    ctx.fillStyle = alertOn ? css("--alert") : css("--good");
+    ctx.fillRect(Math.min(x(0), x(shown)), cy - 3, Math.abs(x(shown) - x(0)), 6);
+    ctx.beginPath();
+    ctx.arc(x(shown), cy, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Zero marker
+    ctx.strokeStyle = css("--ink");
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x(0), cy - half - 8); ctx.lineTo(x(0), cy + half + 8);
+    ctx.stroke();
+
+    // Scale labels
+    ctx.fillStyle = css("--muted");
+    ctx.font = "500 12px Barlow, sans-serif";
+    ctx.textAlign = "center";
+    for (const v of [-45, -30, -15, 0, 15, 30, 45]) ctx.fillText(`${v}°`, x(v), h - 1);
+  }
+
+  // Trend chart: the last WINDOW_S seconds, with the safe band and the thresholds.
+  function drawTrace() {
+    const { ctx, w, h } = ctxFor(traceCv);
+    ctx.clearRect(0, 0, w, h);
+    const top = 6, bottom = h - 6;
+    const y = (v) => top + ((RANGE - clamp(v)) / (2 * RANGE)) * (bottom - top);
+    const X = (t) => w * (1 + t / WINDOW_S);   // t is relative to now, from -30 to 0
+
+    ctx.fillStyle = css("--safe");
+    ctx.fillRect(0, y(thrMax), w, y(thrMin) - y(thrMax));
+
+    ctx.strokeStyle = css("--rule");
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, y(0)); ctx.lineTo(w, y(0)); ctx.stroke();
+
+    ctx.strokeStyle = css("--alert");
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(0, y(thrMax)); ctx.lineTo(w, y(thrMax));
+    ctx.moveTo(0, y(thrMin)); ctx.lineTo(w, y(thrMin));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const pts = history.filter((p) => p[0] >= -WINDOW_S);
+    if (pts.length > 1) {
+      ctx.strokeStyle = css("--ink");
+      ctx.lineWidth = 2;
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const px = X(p[0]), py = y(p[1]);
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      });
+      ctx.stroke();
+    }
+  }
+
+  // Animation loop: eases the drawn angle towards the received value and redraws.
+  function frame() {
+    shown = reduceMotion ? target : shown + (target - shown) * 0.2;
+    if (view === "lean") drawLean(); else drawGauge();
+    drawTrace();
+    requestAnimationFrame(frame);
+  }
+
+  function fmtDeg(v) {
+    return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + "°";
+  }
+
+  function fmtLim(v) {
+    const d = Number.isInteger(v) ? 0 : 1;
+    return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d) + "°";
+  }
+
+  function fmtDur(s) {
+    const m = Math.floor(s / 60), r = Math.floor(s % 60);
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  // Returns [text, css-class] for the status line, based on the device state.
+  function statusText(d) {
+    if (d.STATUS === "offline")     return ["Device offline or out of range", "stale"];
+    if (d.STATUS === "waiting")     return ["Waiting for device", "stale"];
+    if (d.STATUS === "calibrating") return ["Calibrating: keep the device still", "stale"];
+    if (d.stale)                    return [`No data from ${(d.age_s ?? 0).toFixed(1)} s ago`, "stale"];
+    if (alertOn) {
+      if (shown < thrMin) return [`Trunk tilted backward beyond ${fmtLim(thrMin)}`, "alert"];
+      return [`Trunk tilted forward beyond ${fmtLim(thrMax)}`, "alert"];
+    }
+    return ["Posture in safe zone", ""];
+  }
+
+  // Fills the running-session KPIs, or dashes when no session is running.
+  function renderSession(s) {
+    if (!s) {
+      ["sDur", "sOk", "sMean", "sMax", "sAlerts"].forEach((id) => ($(id).textContent = "–"));
+      return;
+    }
+    $("sDur").textContent = fmtDur(s.duration_s);
+    $("sOk").textContent = `${s.correct_pct.toFixed(0)}%`;
+    $("sMean").textContent = `${s.mean_abs_deg.toFixed(1)}°`;
+    $("sMax").textContent = `${s.max_abs_deg.toFixed(1)}°`;
+    $("sAlerts").textContent = s.alerts;
+  }
+
+  // Shows the most recent closed session, only while no session is running.
+  function renderSummary(finishedList, running) {
+    const box = $("summary");
+    const last = finishedList.length ? finishedList[finishedList.length - 1] : null;
+    box.hidden = running || !last;
+    if (!last) return;
+    $("sumWhen").textContent = `${last.start} to ${last.end}`;
+    $("lDur").textContent = fmtDur(last.duration_s);
+    $("lOk").textContent = `${last.correct_pct.toFixed(0)}%`;
+    $("lMean").textContent = `${last.mean_abs_deg.toFixed(1)}°`;
+    $("lMax").textContent = `${last.max_abs_deg.toFixed(1)}°`;
+    $("lAlerts").textContent = last.alerts;
+    $("lSpm").textContent = last.avg_spm > 0 ? `${last.avg_spm.toFixed(0)} spm` : "–";
+  }
+
+  // Recalibrate button: disabled while a calibration is running or the device is offline.
+  function endRecal() {
+    recalPending = false;
+    sawCalibrating = false;
+    clearTimeout(recalTimer);
+    $("recal").removeAttribute("aria-busy");
+  }
+
+  function updateRecal(d) {
+    if (recalPending) {
+      if (d.STATUS === "calibrating") sawCalibrating = true;
+      else if (sawCalibrating) endRecal();      // calibration finished
+    }
+    const busy = recalPending || d.STATUS === "calibrating";
+    const btn = $("recal");
+    btn.disabled = busy || d.stale;
+    if (recalPending) {
+      btn.setAttribute("aria-busy", "true");
+    } else {
+      btn.removeAttribute("aria-busy");
+    }
+    btn.title = busy ? "Calibrating…" : d.stale ? "Device not connected" : "Recalibrate posture";
+    btn.setAttribute("aria-label", btn.title);
+  }
+
+  // Updates every text element from the latest server state.
+  function render(d) {
+    const [text, kind] = statusText(d);
+    const st = $("status");
+    st.textContent = text;
+    st.className = "status" + (kind ? " " + kind : "");
+
+    $("angle").textContent = fmtDeg(d.ANGLE);
+    $("angle").classList.toggle("stale", stale);
+    $("thr").textContent = `${fmtLim(thrMin)} / ${fmtLim(thrMax)}`;
+    $("maxmin").textContent = `${d.max_abs_60s.toFixed(0)}°`;
+    $("rate").textContent = d.rx_hz.toFixed(0);
+    $("age").textContent = d.age_s === null ? "–" : `${d.age_s.toFixed(1)} s`;
+    $("spm").textContent = !d.stale && d.SPM > 0 ? `${d.SPM.toFixed(0)} spm` : "–";
+    $("act").textContent = d.stale ? "–" : d.ACT;
+    $("link").className = "dot " + (stale ? "off" : "on");
+    $("nodeLabel").textContent = stale ? "No connection with the device" : `${d.node} · connected`;
+
+    renderSession(d.session);
+    renderSummary(d.finished, d.session !== null);
+    updateRecal(d);
+    if (alertOn) maybeBeep();
+  }
+
+  // Fetches the state from the server every 200 ms.
+  async function poll() {
+    try {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      const d = await res.json();
+      target = d.ANGLE;
+      if (d.THR_MIN !== undefined) thrMin = d.THR_MIN;
+      if (d.THR_MAX !== undefined) thrMax = d.THR_MAX;
+      thr = d.THR ?? thrMax;
+      stale = d.stale;
+      alertOn = !stale && d.LED === 1;
+      history = d.history;
+      render(d);
+    } catch {
+      $("link").className = "dot off";
+      $("nodeLabel").textContent = "Server unreachable";
+      endRecal();
+      $("recal").disabled = true;
+    }
+  }
+
+  // Short two-note beep plus a vibration, rate-limited to one every BEEP_EVERY_MS.
+  function maybeBeep() {
+    if (!soundOn || !audioCtx) return;
+    const now = performance.now();
+    if (now - lastBeep < BEEP_EVERY_MS) return;
+    lastBeep = now;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(523.25, t);
+    osc.frequency.exponentialRampToValueAtTime(659.25, t + 0.12);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.12, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+    osc.connect(g).connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.36);
+    if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+  }
+
+  // Sound toggle. Browsers allow audio only after a click, so the audio context is created here.
+  function setSound(on) {
+    soundOn = on;
+    if (on && !audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (on && audioCtx.state === "suspended") audioCtx.resume();
+    const b = $("sound");
+    const label = on ? "Sound alert on" : "Sound alert off";
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    $("iconSoundOn").hidden = !on;
+    $("iconSoundOff").hidden = on;
+  }
+  $("sound").addEventListener("click", () => setSound(!soundOn));
+
+  // Recalibrate: the bridge picks the request up on its next post.
+  $("recal").addEventListener("click", async () => {
+    if ($("recal").disabled) return;
+    recalPending = true;
+    sawCalibrating = false;
+    $("recal").disabled = true;
+    $("recal").setAttribute("aria-busy", "true");
+    clearTimeout(recalTimer);
+    recalTimer = setTimeout(endRecal, 5000);   // safety: re-enable after 5 s anyway
+    await fetch("/api/recalibrate", { method: "POST" });
+  });
+
+  // Lean / Level: a choice between two views of the same value.
+  function applyView() {
+    const isLevel = view === "gauge";
+    leanCv.hidden = isLevel;
+    gaugeCv.hidden = !isLevel;
+    document.querySelectorAll("[data-view]").forEach((b) =>
+      b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+  }
+
+  try { view = localStorage.getItem("pcl-view") || "lean"; } catch {}
+  applyView();
+
+  document.querySelectorAll("[data-view]").forEach((b) =>
+    b.addEventListener("click", () => {
+      view = b.dataset.view;
+      try { localStorage.setItem("pcl-view", view); } catch {}
+      applyView();
+    }));
+
+  // Personalization modal handling
+  const tuneModal = $("tuneModal");
+  const tuneForm = $("tuneForm");
+  const tuneMinRange = $("tuneMinRange");
+  const tuneMaxRange = $("tuneMaxRange");
+  const tuneMinVal = $("tuneMinVal");
+  const tuneMaxVal = $("tuneMaxVal");
+  const tuneError = $("tuneError");
+  const presetBtns = document.querySelectorAll(".preset-btn");
+
+  function syncPresetHighlight(min, max) {
+    presetBtns.forEach((b) => {
+      const match = parseFloat(b.dataset.min) === min && parseFloat(b.dataset.max) === max;
+      b.setAttribute("aria-pressed", String(match));
+    });
+  }
+
+  function updateTuneLabels() {
+    const backMag = parseFloat(tuneMinRange.value);
+    const fwdMag = parseFloat(tuneMaxRange.value);
+    const min = -backMag;
+    const max = fwdMag;
+    tuneMinVal.textContent = min === 0 ? "0°" : `−${backMag.toFixed(0)}°`;
+    tuneMaxVal.textContent = max === 0 ? "0°" : `+${fwdMag.toFixed(0)}°`;
+    if (min >= max) {
+      tuneError.textContent = "Safe zone must be at least 1° wide.";
+      tuneError.hidden = false;
+      $("tuneApply").disabled = true;
+    } else {
+      tuneError.hidden = true;
+      $("tuneApply").disabled = false;
+    }
+    syncPresetHighlight(min, max);
+  }
+
+  function openTuneModal() {
+    tuneMinRange.value = Math.abs(thrMin);
+    tuneMaxRange.value = Math.max(0, thrMax);
+    updateTuneLabels();
+    tuneModal.showModal();
+  }
+
+  $("tune").addEventListener("click", openTuneModal);
+  $("tuneClose").addEventListener("click", () => tuneModal.close());
+  $("tuneCancel").addEventListener("click", () => tuneModal.close());
+
+  tuneMinRange.addEventListener("input", updateTuneLabels);
+  tuneMaxRange.addEventListener("input", updateTuneLabels);
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      tuneMinRange.value = Math.abs(parseFloat(btn.dataset.min));
+      tuneMaxRange.value = parseFloat(btn.dataset.max);
+      updateTuneLabels();
+    });
+  });
+
+  tuneForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const backMag = parseFloat(tuneMinRange.value);
+    const fwdMag = parseFloat(tuneMaxRange.value);
+    const min = -backMag;
+    const max = fwdMag;
+    if (min >= max) return;
+    thrMin = min;
+    thrMax = max;
+    thr = max;
+    try {
+      localStorage.setItem("pcl-thr-min", min);
+      localStorage.setItem("pcl-thr-max", max);
+    } catch {}
+    tuneModal.close();
+    try {
+      await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ thr_min: min, thr_max: max }),
+      });
+    } catch {}
+  });
+
+  // Restore stored personalization on page load
+  try {
+    const savedMin = localStorage.getItem("pcl-thr-min");
+    const savedMax = localStorage.getItem("pcl-thr-max");
+    if (savedMin !== null && savedMax !== null) {
+      const min = parseFloat(savedMin);
+      const max = parseFloat(savedMax);
+      if (!isNaN(min) && !isNaN(max) && min < max) {
+        thrMin = min;
+        thrMax = max;
+        thr = max;
+        fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ thr_min: min, thr_max: max }),
+        }).catch(() => {});
+      }
+    }
+  } catch {}
+
+  setInterval(poll, 200);
+  poll();
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>
