@@ -729,9 +729,8 @@
     b.setAttribute("aria-pressed", String(on));
     b.setAttribute("aria-label", label);
     b.title = label;
-    $("iconSoundOn").hidden = !on;
-    $("iconSoundOff").hidden = on;
   }
+  
   $("sound").addEventListener("click", () => setSound(!soundOn));
 
   // Recalibrate: the bridge picks the request up on its next post.
