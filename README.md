@@ -1,4 +1,4 @@
-# Trunk Inclination Monitoring During Running
+# Trunk Inclination Monitoring Prototype During Running
 
 ![Demo del sistema di monitoraggio](docs/demo.gif)
 
